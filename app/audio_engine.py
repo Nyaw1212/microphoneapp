@@ -21,6 +21,7 @@ class Device:
     inputs: int
     outputs: int
     rate: float
+    wasapi: bool = False
 
 
 class AudioEngine(QObject):
@@ -86,7 +87,7 @@ class AudioEngine(QObject):
                 devices.append(Device(index, label, key, host,
                                       info["max_input_channels"],
                                       info["max_output_channels"],
-                                      info["default_samplerate"]))
+                                      info["default_samplerate"], host == wasapi))
 
             defaults = tuple(sd.default.device)
             if wasapi is not None:
@@ -171,11 +172,23 @@ class AudioEngine(QObject):
                               if rate > 0)
         input_channels = (1, 2) if microphone.inputs >= 2 else (1,)
         output_channels = (2, 1) if speaker.outputs >= 2 else (1,)
+        # Shared-mode WASAPI can bridge different endpoint mix rates, such as
+        # a USB microphone at 48 kHz and a Bluetooth output at 44.1 kHz.
+        conversion = None
+        if microphone.wasapi and speaker.wasapi and microphone.rate != speaker.rate:
+            conversion = sd.WasapiSettings(auto_convert=True)
+
         last_error = ""
         for rate, inputs, outputs in product(rates, input_channels, output_channels):
             try:
-                sd.check_input_settings(microphone.index, inputs, dtype="float32", samplerate=rate)
-                sd.check_output_settings(speaker.index, outputs, dtype="float32", samplerate=rate)
+                sd.check_input_settings(
+                    microphone.index, inputs, dtype="float32",
+                    samplerate=rate, extra_settings=conversion,
+                )
+                sd.check_output_settings(
+                    speaker.index, outputs, dtype="float32",
+                    samplerate=rate, extra_settings=conversion,
+                )
             except (sd.PortAudioError, ValueError) as error:
                 last_error = str(error)
                 continue
@@ -188,7 +201,7 @@ class AudioEngine(QObject):
                         device=(microphone.index, speaker.index),
                         channels=(inputs, outputs), dtype="float32",
                         samplerate=rate, blocksize=block, latency="low",
-                        callback=self.callback,
+                        extra_settings=(conversion, conversion), callback=self.callback,
                     )
                     self.stream.start()
                 except (sd.PortAudioError, ValueError) as error:

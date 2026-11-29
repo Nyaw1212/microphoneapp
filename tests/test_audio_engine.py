@@ -75,6 +75,17 @@ class AudioEngineTests(unittest.TestCase):
             self.assertEqual(self.stream.close.call_count, 2)
             self.assertIsNone(self.engine.stream)
 
+    def test_different_wasapi_mix_rates_enable_system_conversion(self):
+        microphone = Device(1, "Microphone", "mic", 2, 1, 0, 48000, wasapi=True)
+        speaker = Device(2, "Bluetooth", "speaker", 2, 0, 2, 44100, wasapi=True)
+        conversion = object()
+        with (patch("app.audio_engine.sd.WasapiSettings", return_value=conversion) as settings,
+              patch("app.audio_engine.sd.Stream", return_value=self.stream) as stream):
+            self.engine.start(microphone, speaker)
+            settings.assert_called_once_with(auto_convert=True)
+            self.assertEqual(stream.call_args.kwargs["extra_settings"], (conversion, conversion))
+            self.assertEqual(stream.call_args.kwargs["samplerate"], 44100)
+
     def test_input_check_measures_signal_without_opening_a_speaker(self):
         telemetry = []
         self.engine.telemetry.connect(lambda peak, warning: telemetry.append(peak))
