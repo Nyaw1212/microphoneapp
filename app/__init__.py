@@ -1,0 +1,1 @@
+"""MicrophoneApp desktop monitor."""
