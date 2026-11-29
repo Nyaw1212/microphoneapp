@@ -24,6 +24,36 @@ class AudioEngineTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
+    def test_windows_discovery_lists_only_wasapi_endpoints(self):
+        hosts = [
+            {"name": "MME"},
+            {"name": "Windows WASAPI", "default_input_device": 1, "default_output_device": 2},
+        ]
+        devices = [
+            {"name": "Microphone", "hostapi": 0, "max_input_channels": 1,
+             "max_output_channels": 0, "default_samplerate": 48000},
+            {"name": "Microphone", "hostapi": 1, "max_input_channels": 1,
+             "max_output_channels": 0, "default_samplerate": 48000},
+            {"name": "Speaker", "hostapi": 1, "max_input_channels": 0,
+             "max_output_channels": 2, "default_samplerate": 48000},
+            {"name": "Speaker [Loopback]", "hostapi": 1, "max_input_channels": 2,
+             "max_output_channels": 0, "default_samplerate": 48000},
+        ]
+        results = []
+        self.engine.devices_ready.connect(lambda *args: results.append(args))
+        with (patch("app.audio_engine.sys.platform", "win32"),
+              patch.object(self.engine, "owns_com", True),
+              patch("app.audio_engine.sd.query_hostapis", return_value=hosts),
+              patch("app.audio_engine.sd.query_devices", return_value=devices)):
+            self.engine.discover(False)
+        visible, defaults, error = results[0]
+
+        self.assertEqual([device.index for device in visible], [1, 2])
+        self.assertEqual([device.label for device in visible], ["Microphone", "Speaker"])
+        self.assertEqual(visible[0].key, "Microphone (Windows WASAPI) [1]")
+        self.assertEqual(defaults, (1, 2))
+        self.assertEqual(error, "")
+
     def test_retries_block_size_and_closes_each_session(self):
         with patch("app.audio_engine.sd.Stream", side_effect=[
             sd.PortAudioError("unsupported buffer"), self.stream, self.stream

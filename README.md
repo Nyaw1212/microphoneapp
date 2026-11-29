@@ -13,7 +13,7 @@ py -m venv .venv
 ```
 
 1. Use headphones, or position speakers away from the microphone to reduce feedback.
-2. Select a microphone and a speaker. Choose devices under the same audio API, preferably Windows WASAPI.
+2. Select a microphone and a speaker. The lists show active Windows audio endpoints. Click **Refresh devices** after connecting or enabling a device.
 3. Click **Check mic signal** to test the selected microphone without opening the speaker. Speak and watch for **Signal detected**. Click **Stop mic check**, then click **Start monitoring** to hear the microphone through the selected speaker. The input peak shows the microphone signal before input gain, even while monitoring is muted.
 4. Start with a low **Output monitoring volume** and uncheck **Mute monitoring**. **Input gain** changes the signal level before monitoring volume and limiting. **Output monitoring volume** controls the level sent to the speaker.
 5. Click **Stop monitoring** before changing devices. **Refresh devices** rescans the device list while stopped.
@@ -23,7 +23,7 @@ The app starts stopped and muted. **Restart app** closes the audio stream, saves
 ## Troubleshooting
 
 - **Microphone missing or access denied.** In Windows Settings, open **Privacy & security > Microphone** (Windows 11) or **Privacy > Microphone** (Windows 10). Enable microphone access and allow desktop apps to access the microphone. Check that the input is enabled in Windows sound settings, then refresh.
-- **Device busy or pair cannot start.** Close apps using the devices in exclusive mode. Try the matching Windows WASAPI entries or choose another input/output pair. Matching default formats in Windows sound settings can help if the devices have no common sample rate.
+- **Device busy or pair cannot start.** Close apps using the devices in exclusive mode. Try another input/output pair. Matching default formats in Windows sound settings can help if the devices have no common sample rate.
 - **Audio stops or crackles.** Check connections and refresh after disconnecting or reconnecting a device. If crackling persists, try a wired device or a different pair. The app tries low-latency host-managed buffering first, then fixed block sizes when the stream cannot open. Actual end-to-end latency depends on Windows drivers, devices, and their audio buffers.
 - **Feedback.** Mute or stop monitoring and use headphones or move the speakers away from the microphone.
 

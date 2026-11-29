@@ -61,27 +61,37 @@ class AudioEngine(QObject):
                 sd._terminate()
                 sd._initialize()
             hosts = sd.query_hostapis()
+            wasapi = next((index for index, host in enumerate(hosts)
+                           if host["name"] == "Windows WASAPI"), None)
+            windows = sys.platform == "win32"
+            if windows and wasapi is None:
+                self.devices_ready.emit([], (-1, -1), "Windows audio devices are unavailable.")
+                return
+
             devices = []
             duplicates = {}
             for index, info in enumerate(sd.query_devices()):
                 host = info["hostapi"]
-                host_name = hosts[host]["name"]
-                label = f'{info["name"]} ({host_name})'
-                count = duplicates.get(label, 0) + 1
-                duplicates[label] = count
-                key = f"{label} [{count}]"
+                name = info["name"]
+                if windows and (host != wasapi or name.endswith("[Loopback]")):
+                    continue
+                qualified_name = f'{name} ({hosts[host]["name"]})'
+                count = duplicates.get(qualified_name, 0) + 1
+                duplicates[qualified_name] = count
+                # Keep saved WASAPI selections valid after removing the API suffix.
+                key = f"{qualified_name} [{count}]"
+                label = name if windows else qualified_name
                 if count > 1:
-                    label = key
+                    label = f"{label} [{count}]"
                 devices.append(Device(index, label, key, host,
                                       info["max_input_channels"],
                                       info["max_output_channels"],
                                       info["default_samplerate"]))
 
-            # Put WASAPI first on Windows and prefer its system defaults.
-            devices.sort(key=lambda device: "WASAPI" not in hosts[device.host]["name"])
-            preferred = next((host for host in hosts if "WASAPI" in host["name"]), None)
-            defaults = ((preferred["default_input_device"], preferred["default_output_device"])
-                        if preferred else tuple(sd.default.device))
+            defaults = tuple(sd.default.device)
+            if wasapi is not None:
+                host = hosts[wasapi]
+                defaults = (host["default_input_device"], host["default_output_device"])
             self.devices_ready.emit(devices, defaults, "")
         except (sd.PortAudioError, ValueError, RuntimeError) as error:
             self.devices_ready.emit([], (-1, -1), f"Could not list audio devices. {error}")
