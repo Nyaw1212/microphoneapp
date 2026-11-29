@@ -14,7 +14,7 @@ py -m venv .venv
 
 1. Use headphones, or position speakers away from the microphone to reduce feedback.
 2. Select a microphone and a speaker. Choose devices under the same audio API, preferably Windows WASAPI.
-3. Click **Start monitoring**. The input peak shows the microphone signal before input gain, even while monitoring is muted.
+3. Click **Check mic signal** to test the selected microphone without opening the speaker. Speak and watch for **Signal detected**. Click **Stop mic check**, then click **Start monitoring** to hear the microphone through the selected speaker. The input peak shows the microphone signal before input gain, even while monitoring is muted.
 4. Start with a low **Output monitoring volume** and uncheck **Mute monitoring**. **Input gain** changes the signal level before monitoring volume and limiting. **Output monitoring volume** controls the level sent to the speaker.
 5. Click **Stop monitoring** before changing devices. **Refresh devices** rescans the device list while stopped.
 

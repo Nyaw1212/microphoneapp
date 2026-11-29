@@ -13,7 +13,9 @@ from app.settings import Settings, config_path
 class MonitorWindow(QWidget):
     discover = Signal(bool)
     start_audio = Signal(object, object)
+    start_input_check = Signal(object)
     stop_audio = Signal()
+    shutdown_audio = Signal()
     controls_changed = Signal(int, int, bool)
 
     def __init__(self):
@@ -45,6 +47,9 @@ class MonitorWindow(QWidget):
         self.meter = QProgressBar()
         self.meter.setRange(0, 100)
         self.meter.setValue(0)
+        self.meter.setFormat("Idle")
+        self.check_button = QPushButton("Check mic signal")
+        self.check_button.clicked.connect(self.check_mic_signal)
         self.meter.setAccessibleName("Live microphone peak before gain")
 
         form = QFormLayout()
@@ -55,7 +60,10 @@ class MonitorWindow(QWidget):
         form.labelForField(input_control).setBuddy(self.input_gain)
         form.addRow("&Output monitoring volume", output_control)
         form.labelForField(output_control).setBuddy(self.output_level)
-        form.addRow("Input peak (pre-gain)", self.meter)
+        input_meter = QHBoxLayout()
+        input_meter.addWidget(self.meter, stretch=1)
+        input_meter.addWidget(self.check_button)
+        form.addRow("Input peak (pre-gain)", input_meter)
 
         buttons = QHBoxLayout()
         for widget in (self.start_button, self.stop_button, self.mute):
@@ -81,11 +89,14 @@ class MonitorWindow(QWidget):
         self.engine.moveToThread(self.thread)
         self.discover.connect(self.engine.discover)
         self.start_audio.connect(self.engine.start)
+        self.start_input_check.connect(self.engine.start_input_check)
         self.stop_audio.connect(self.engine.stop)
+        self.shutdown_audio.connect(self.engine.shutdown)
         self.controls_changed.connect(self.engine.set_controls)
         self.engine.devices_ready.connect(self.show_devices)
         self.engine.started.connect(self.on_started)
         self.engine.stopped.connect(self.on_stopped)
+        self.engine.shutdown_complete.connect(self.on_shutdown)
         self.engine.telemetry.connect(self.update_telemetry)
         self.thread.finished.connect(self.engine.deleteLater)
         self.thread.finished.connect(self.finish_close)
@@ -129,10 +140,18 @@ class MonitorWindow(QWidget):
         self.start_button.setEnabled(
             idle and self.microphone.count() > 0 and self.speaker.count() > 0
         )
+        checking = state == "checking"
+        self.check_button.setText("Stop mic check" if checking else "Check mic signal")
+        self.check_button.setEnabled(checking or (idle and self.microphone.count() > 0))
         self.stop_button.setEnabled(state == "running")
         self.status.setText(message)
-        if state != "running":
+        self.capturing = checking or state == "running"
+        self.checking = checking
+        if self.capturing:
+            self.meter.setFormat("Waiting for input…")
+        else:
             self.meter.setValue(0)
+            self.meter.setFormat("Idle")
             self.audio_warning.clear()
 
     def selection(self, box, fallback):
@@ -177,6 +196,13 @@ class MonitorWindow(QWidget):
             self.input_gain.value(), self.output_level.value(), self.mute.isChecked()
         )
 
+    def check_mic_signal(self):
+        if self.checking:
+            self.stop_monitoring()
+            return
+        self.set_state("busy", "Opening microphone…")
+        self.start_input_check.emit(self.microphone.currentData())
+
     def start_monitoring(self):
         self.set_state("busy", "Opening audio stream…")
         self.send_controls()
@@ -186,23 +212,27 @@ class MonitorWindow(QWidget):
         self.set_state("busy", "Stopping audio…")
         self.stop_audio.emit()
 
-    @Slot(str)
-    def on_started(self, description):
+    @Slot(str, bool)
+    def on_started(self, description, input_only):
         if not self.closing:
-            self.set_state("running", description)
+            self.set_state("checking" if input_only else "running", description)
 
     @Slot(str)
     def on_stopped(self, error):
-        if self.closing:
-            self.close_audio_error = error
-            self.thread.quit()
-        else:
+        if not self.closing:
             self.set_state("idle", error or "Stopped")
+
+    @Slot(str)
+    def on_shutdown(self, error):
+        self.close_audio_error = error
+        self.thread.quit()
 
     @Slot(float, str)
     def update_telemetry(self, peak, warning):
-        if self.stop_button.isEnabled() and not self.closing:
+        if self.capturing and not self.closing:
             self.meter.setValue(round(100 * peak))
+            signal = "Signal detected" if peak >= 0.001 else "No signal detected"
+            self.meter.setFormat(f"{signal} · {100 * peak:.1f}%")
             self.audio_warning.setText(f"Audio stream reported {warning}." if warning else "")
 
     @Slot()
@@ -214,7 +244,7 @@ class MonitorWindow(QWidget):
             self.closing = True
             self.close_audio_error = ""
             self.set_state("busy", "Closing audio…")
-            self.stop_audio.emit()
+            self.shutdown_audio.emit()
         if self.thread.isRunning():
             event.ignore()
             return

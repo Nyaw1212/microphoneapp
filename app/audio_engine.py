@@ -1,5 +1,7 @@
 """PortAudio device discovery and full-duplex monitoring on a Qt worker."""
 
+import ctypes
+import sys
 from dataclasses import dataclass
 from itertools import product
 from time import monotonic
@@ -23,16 +25,20 @@ class Device:
 
 class AudioEngine(QObject):
     devices_ready = Signal(object, object, str)
-    started = Signal(str)
+    started = Signal(str, bool)
     stopped = Signal(str)
+    shutdown_complete = Signal(str)
     telemetry = Signal(float, str)
 
     def __init__(self):
         super().__init__()
         self.stream = None
+        self.owns_com = False
         self.controls = (1.0, 0.0)
         self.status = None
         self.dsp = None
+        self.peak = 0.0
+        self.meter_decay_frames = 1.0
         self.callback_count = 0
         self.last_callback_count = 0
         self.last_callback_time = 0.0
@@ -43,6 +49,12 @@ class AudioEngine(QObject):
     @Slot(bool)
     def discover(self, refresh):
         try:
+            if sys.platform == "win32" and not self.owns_com:
+                # WASAPI opens and starts streams on this thread using COM.
+                result = ctypes.windll.ole32.CoInitializeEx(None, 0)
+                if result < 0 and result != -2147417850:  # RPC_E_CHANGED_MODE
+                    raise RuntimeError(f"Windows COM initialization failed ({result:#x}).")
+                self.owns_com = result >= 0
             if refresh:
                 # PortAudio caches its device list until reinitialization.
                 # This app owns the only PortAudio stream, and it is stopped here.
@@ -83,7 +95,59 @@ class AudioEngine(QObject):
             self.status = status
         input_gain, output_gain = self.controls
         self.dsp.process(indata, outdata, input_gain, output_gain)
+        self.update_peak(self.dsp.peak, frames)
+
+    def input_callback(self, indata, frames, timing, status):
+        if status:
+            self.status = status
+        peak = max(float(indata.max()), -float(indata.min())) if frames else 0.0
+        self.update_peak(min(1.0, peak), frames)
+
+    def update_peak(self, peak, frames):
+        # Hold brief peaks long enough to be visible at the GUI polling rate.
+        self.peak = max(peak, self.peak * (0.1 ** (frames / self.meter_decay_frames)))
         self.callback_count += 1
+
+    def prepare_meter(self, rate):
+        self.status = None
+        self.peak = 0.0
+        self.meter_decay_frames = max(1.0, rate * 0.35)
+
+    def report_started(self, description, input_only):
+        self.last_callback_count = self.callback_count
+        self.last_callback_time = monotonic()
+        self.timer.start()
+        self.started.emit(description, input_only)
+
+    @Slot(object)
+    def start_input_check(self, microphone):
+        rates = dict.fromkeys(rate for rate in (microphone.rate, 48000, 44100) if rate > 0)
+        channels = (1, 2) if microphone.inputs >= 2 else (1,)
+        last_error = ""
+        for rate, inputs in product(rates, channels):
+            self.prepare_meter(rate)
+            try:
+                self.stream = sd.InputStream(
+                    device=microphone.index, channels=inputs, dtype="float32",
+                    samplerate=rate, blocksize=0, latency="low",
+                    callback=self.input_callback,
+                )
+                self.stream.start()
+            except (sd.PortAudioError, ValueError) as error:
+                last_error = str(error)
+                cleanup_error = self.release()
+                if cleanup_error:
+                    self.stopped.emit(cleanup_error)
+                    return
+                continue
+
+            self.report_started("Checking microphone signal. Speak into the selected microphone.", True)
+            return
+
+        self.stopped.emit(
+            "Could not open the microphone. Check its connection and Windows desktop app "
+            f"microphone permissions, or select a different microphone. {last_error}"
+        )
 
     @Slot(object, object)
     def start(self, microphone, speaker):
@@ -108,7 +172,7 @@ class AudioEngine(QObject):
 
             for block in (0, 256, 512):
                 self.dsp = MonitorDSP(rate)
-                self.status = None
+                self.prepare_meter(rate)
                 try:
                     self.stream = sd.Stream(
                         device=(microphone.index, speaker.index),
@@ -125,10 +189,7 @@ class AudioEngine(QObject):
                         return
                     continue
 
-                self.last_callback_count = self.callback_count
-                self.last_callback_time = monotonic()
-                self.timer.start()
-                self.started.emit(f"Monitoring at {rate:g} Hz")
+                self.report_started(f"Monitoring at {rate:g} Hz", False)
                 return
 
         self.dsp = None
@@ -148,7 +209,7 @@ class AudioEngine(QObject):
                     self.last_callback_time = now
                 if now - self.last_callback_time < 2.0:
                     status = self.status
-                    self.telemetry.emit(self.dsp.peak, str(status) if status else "")
+                    self.telemetry.emit(self.peak, str(status) if status else "")
                     return
             error = "Audio stopped unexpectedly. Check the devices and refresh the device list."
         except sd.PortAudioError as exc:
@@ -177,3 +238,11 @@ class AudioEngine(QObject):
     @Slot()
     def stop(self):
         self.stopped.emit(self.release())
+
+    @Slot()
+    def shutdown(self):
+        error = self.release()
+        if self.owns_com:
+            ctypes.windll.ole32.CoUninitialize()
+            self.owns_com = False
+        self.shutdown_complete.emit(error)

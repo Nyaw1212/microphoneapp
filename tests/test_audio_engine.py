@@ -45,6 +45,24 @@ class AudioEngineTests(unittest.TestCase):
             self.assertEqual(self.stream.close.call_count, 2)
             self.assertIsNone(self.engine.stream)
 
+    def test_input_check_measures_signal_without_opening_a_speaker(self):
+        telemetry = []
+        self.engine.telemetry.connect(lambda peak, warning: telemetry.append(peak))
+        with (patch("app.audio_engine.sd.InputStream", return_value=self.stream) as capture,
+              patch("app.audio_engine.sd.Stream") as duplex):
+            self.engine.start_input_check(self.microphone)
+            duplex.assert_not_called()
+            self.assertEqual(capture.call_args.kwargs["device"], self.microphone.index)
+            callback = capture.call_args.kwargs["callback"]
+            callback(np.zeros((8, 1), dtype=np.float32), 8, None, None)
+            self.engine.poll()
+            callback(np.array([[-0.25]], dtype=np.float32), 1, None, None)
+            self.engine.poll()
+            self.engine.stop()
+
+        self.assertEqual(telemetry, [0.0, 0.25])
+        self.stream.close.assert_called_once_with(ignore_errors=False)
+
     def test_inactive_stream_is_closed_and_reports_error(self):
         errors = []
         self.engine.stopped.connect(errors.append)
