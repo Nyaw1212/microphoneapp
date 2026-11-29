@@ -34,6 +34,9 @@ class MonitorWindow(QWidget):
         self.speaker = self.device_box()
         self.refresh_button = QPushButton("Refresh devices")
         self.refresh_button.clicked.connect(lambda: self.scan(True))
+        self.restart_button = QPushButton("Restart app")
+        self.restart_button.clicked.connect(self.restart_application)
+        self.restart_requested = False
         self.start_button = QPushButton("Start monitoring")
         self.start_button.clicked.connect(self.start_monitoring)
         self.stop_button = QPushButton("Stop monitoring")
@@ -73,7 +76,11 @@ class MonitorWindow(QWidget):
         layout.addWidget(self.message("Feedback can be loud. Use headphones or position "
                                       "speakers away from the microphone."))
         layout.addLayout(form)
-        layout.addWidget(self.refresh_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        utilities = QHBoxLayout()
+        utilities.addWidget(self.refresh_button)
+        utilities.addStretch()
+        utilities.addWidget(self.restart_button)
+        layout.addLayout(utilities)
         layout.addLayout(buttons)
         self.status = self.message("Looking for audio devices…")
         self.audio_warning = self.message("")
@@ -239,9 +246,14 @@ class MonitorWindow(QWidget):
     def finish_close(self):
         self.close()
 
+    def restart_application(self):
+        self.restart_requested = True
+        self.close()
+
     def closeEvent(self, event):
         if not self.closing:
             self.closing = True
+            self.restart_button.setEnabled(False)
             self.close_audio_error = ""
             self.set_state("busy", "Closing audio…")
             self.shutdown_audio.emit()

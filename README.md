@@ -18,7 +18,7 @@ py -m venv .venv
 4. Start with a low **Output monitoring volume** and uncheck **Mute monitoring**. **Input gain** changes the signal level before monitoring volume and limiting. **Output monitoring volume** controls the level sent to the speaker.
 5. Click **Stop monitoring** before changing devices. **Refresh devices** rescans the device list while stopped.
 
-The app starts stopped and muted. Device selections and slider values are saved on normal exit in `%LOCALAPPDATA%\MicrophoneApp\settings.json`.
+The app starts stopped and muted. **Restart app** closes the audio stream, saves your settings, and opens a fresh session. Device selections and slider values are saved on normal exit in `%LOCALAPPDATA%\MicrophoneApp\settings.json`.
 
 ## Troubleshooting
 
